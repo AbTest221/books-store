@@ -1607,6 +1607,16 @@
       display: none;
     }
 
+    /* Shelf drag: grab on the open shelf, grabbing while dragging. */
+    .experience:not(.mode-detail) #scene:not(.has-book-hover) {
+      cursor: grab;
+    }
+
+    .experience.is-dragging-shelf #scene,
+    .experience.is-dragging-shelf:not(.mode-detail) #scene:not(.has-book-hover) {
+      cursor: grabbing;
+    }
+
     @media (min-width: 881px) and (max-height: 820px) {
       .detail-panel .detail-title {
         font-size: max(48px, min(6.3vw, 11vh));
@@ -1776,7 +1786,7 @@
 
       <nav class="index-nav" aria-label="Volume index">
         <div class="markers" id="markers" role="tablist" aria-label="Choose a volume"></div>
-        <p class="microcopy">Wheel · arrows · select</p>
+        <p class="microcopy">Drag · wheel · arrows</p>
       </nav>
     </section>
 
@@ -5355,10 +5365,146 @@
       openDetail(canvas);
     }
 
+    // books-store: drag the shelf sideways with a mouse or a finger. It tracks
+    // the pointer 1:1 (from wherever it is, even mid-motion), keeps the release
+    // velocity, and springs onto the volume nearest to where the throw lands.
+    const SHELF_DRAG_THRESHOLD = 8;
+    const shelfDrag = {
+      pointerId: null,
+      active: false,
+      startX: 0,
+      startY: 0,
+      startPosition: 0,
+      pxPerBook: 1,
+      samples: [],
+      suppressClick: false
+    };
+    const shelfSpring = { active: false, velocity: 0 };
+
+    function shelfPixelsPerBook() {
+      const a = shelfStage.localToWorld(new THREE.Vector3(0, shelfBoardTop, 0.13)).project(camera);
+      const b = shelfStage.localToWorld(new THREE.Vector3(spacing, shelfBoardTop, 0.13)).project(camera);
+      return Math.max(24, Math.abs(b.x - a.x) * viewWidth * 0.5);
+    }
+
+    function onShelfPointerDown(event) {
+      shelfDrag.suppressClick = false;
+      if (mode !== "hero" || shelfDrag.pointerId !== null) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      shelfDrag.pointerId = event.pointerId;
+      shelfDrag.active = false;
+      shelfDrag.startX = event.clientX;
+      shelfDrag.startY = event.clientY;
+      shelfDrag.samples = [{ x: event.clientX, t: event.timeStamp }];
+    }
+
+    function onShelfPointerMove(event) {
+      if (event.pointerId !== shelfDrag.pointerId || mode !== "hero") return;
+      const dx = event.clientX - shelfDrag.startX;
+      if (!shelfDrag.active) {
+        const dy = event.clientY - shelfDrag.startY;
+        if (Math.abs(dx) < SHELF_DRAG_THRESHOLD || Math.abs(dx) < Math.abs(dy)) return;
+        shelfDrag.active = true;
+        shelfSpring.active = false;
+        shelfSpring.velocity = 0;
+        wheelIdle = 0;
+        // Track from the press point (less the threshold) so a fast first
+        // move isn't lost, without a jump at the moment the drag engages.
+        shelfDrag.startX += Math.sign(dx) * SHELF_DRAG_THRESHOLD;
+        shelfDrag.startPosition = position;
+        shelfDrag.pxPerBook = shelfPixelsPerBook();
+        try {
+          canvas.setPointerCapture(event.pointerId);
+        } catch {}
+        experience.classList.add("is-dragging-shelf");
+        setHovered(-1);
+      }
+      const now = event.timeStamp;
+      shelfDrag.samples.push({ x: event.clientX, t: now });
+      while (shelfDrag.samples.length > 2 && now - shelfDrag.samples[0].t > 100) {
+        shelfDrag.samples.shift();
+      }
+      position = shelfDrag.startPosition - (event.clientX - shelfDrag.startX) / shelfDrag.pxPerBook;
+      targetPosition = position;
+      requestFrame();
+    }
+
+    function endShelfDrag(event, cancelled) {
+      if (event.pointerId !== shelfDrag.pointerId) return;
+      shelfDrag.pointerId = null;
+      if (!shelfDrag.active) return;
+      shelfDrag.active = false;
+      shelfDrag.suppressClick = !cancelled;
+      experience.classList.remove("is-dragging-shelf");
+
+      const samples = shelfDrag.samples;
+      const first = samples[0];
+      const last = samples[samples.length - 1];
+      const seconds = (last.t - first.t) / 1000;
+      const fresh = event.timeStamp - last.t < 80;
+      let velocity = seconds > 0.008 && fresh
+        ? -((last.x - first.x) / seconds) / shelfDrag.pxPerBook
+        : 0;
+      velocity = clamp(velocity, -30, 30);
+
+      // Where the throw would come to rest. A firmer deceleration than page
+      // scrolling (0.995) suits large items; at most 3 volumes per throw, less
+      // than half the loop, so a flick never wraps back to the same volume.
+      const travel = clamp((velocity / 1000) * 0.995 / (1 - 0.995), -3, 3);
+      const projected = position + travel;
+      targetPosition = Math.round(projected);
+
+      if (reducedMotion) {
+        position = targetPosition;
+        shelfSpring.active = false;
+      } else {
+        shelfSpring.velocity = velocity;
+        shelfSpring.active = true;
+      }
+      requestFrame();
+    }
+
+    function onShelfPointerUp(event) {
+      endShelfDrag(event, false);
+    }
+
+    function onShelfPointerCancel(event) {
+      endShelfDrag(event, true);
+    }
+
+    function onShelfClickCapture(event) {
+      if (!shelfDrag.suppressClick) return;
+      shelfDrag.suppressClick = false;
+      event.stopImmediatePropagation();
+      event.preventDefault();
+    }
+
+    // Slightly under-damped spring: the throw carried momentum, so a hint of
+    // settle is right. Velocity is carried in, so there is no seam at release.
+    function stepShelfSpring(delta) {
+      const response = 0.42;
+      const dampingRatio = 0.86;
+      const stiffness = (2 * Math.PI / response) ** 2;
+      const damping = (4 * Math.PI * dampingRatio) / response;
+      const steps = Math.max(1, Math.ceil(delta * 240));
+      const step = delta / steps;
+      for (let i = 0; i < steps; i += 1) {
+        const force = -stiffness * (position - targetPosition) - damping * shelfSpring.velocity;
+        shelfSpring.velocity += force * step;
+        position += shelfSpring.velocity * step;
+      }
+      if (Math.abs(position - targetPosition) < 0.0008 && Math.abs(shelfSpring.velocity) < 0.02) {
+        position = targetPosition;
+        shelfSpring.velocity = 0;
+        shelfSpring.active = false;
+      }
+    }
+
     function onWheel(event) {
       if (mode !== "hero") return;
       event.preventDefault();
       const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      shelfSpring.active = false;
       targetPosition += clamp(delta * 0.0022, -0.72, 0.72);
       wheelIdle = 0.14;
       requestFrame();
@@ -5366,6 +5512,7 @@
 
     function openDetail(origin = inspectButton) {
       if (mode !== "hero") return;
+      shelfSpring.active = false;
       mode = "opening";
       transitionTime = 0;
       readingOpen = false;
@@ -5602,10 +5749,17 @@
 
     function updateShelfLayout(delta, elapsed) {
       if (mode === "hero") {
-        position = reducedMotion
-          ? targetPosition
-          : damp(position, targetPosition, 9.5, delta);
-        if (Math.abs(position - targetPosition) < 0.0005) position = targetPosition;
+        if (shelfDrag.active) {
+          // The pointer sets position directly.
+        } else if (shelfSpring.active && !reducedMotion) {
+          stepShelfSpring(delta);
+        } else {
+          shelfSpring.active = false;
+          position = reducedMotion
+            ? targetPosition
+            : damp(position, targetPosition, 9.5, delta);
+          if (Math.abs(position - targetPosition) < 0.0005) position = targetPosition;
+        }
 
         if (wheelIdle > 0) {
           wheelIdle -= delta;
@@ -5798,7 +5952,7 @@
 
       renderer.render(scene, camera);
 
-      const shelfMoving = Math.abs(position - targetPosition) > 0.0005 || wheelIdle > 0;
+      const shelfMoving = Math.abs(position - targetPosition) > 0.0005 || wheelIdle > 0 || shelfSpring.active;
       const shouldContinue = !reducedMotion
         || mode === "opening"
         || mode === "closing"
@@ -6076,6 +6230,11 @@
       window.addEventListener("pointerup", onWindowPagePointerEnd);
       window.addEventListener("pointercancel", onWindowPagePointerEnd);
       experience.addEventListener("wheel", onWheel, { passive: false });
+      canvas.addEventListener("pointerdown", onShelfPointerDown);
+      canvas.addEventListener("pointermove", onShelfPointerMove);
+      canvas.addEventListener("pointerup", onShelfPointerUp);
+      canvas.addEventListener("pointercancel", onShelfPointerCancel);
+      canvas.addEventListener("click", onShelfClickCapture, { capture: true });
       canvas.addEventListener("webglcontextlost", handleContextLost);
       window.addEventListener("resize", resize);
       window.addEventListener("keydown", onKeyDown);
