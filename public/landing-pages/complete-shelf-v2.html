@@ -1607,6 +1607,14 @@
       display: none;
     }
 
+    /* Room for descenders (g, y, p) under the title's tight line-height. The
+       overflow stays hidden for the ellipsis; the negative margin cancels the
+       padding so nothing around the title moves. */
+    .selection__title {
+      padding-bottom: 0.2em;
+      margin-bottom: -0.2em;
+    }
+
     /* Shelf drag: grab on the open shelf, grabbing while dragging. */
     .experience:not(.mode-detail) #scene:not(.has-book-hover) {
       cursor: grab;
