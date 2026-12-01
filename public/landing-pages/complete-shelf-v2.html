@@ -1591,6 +1591,61 @@
       }
     }
 
+    /* books-store override: the volume panel shows no scrollbar.
+       It may use the full window height (clear of the masthead), its section
+       spacing tightens on short windows so the content fits, and scrolling
+       stays only as an invisible fallback for very small windows. */
+    .detail-panel {
+      max-height: calc(100vh - 128px);
+      max-height: calc(100dvh - 128px);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: none;
+    }
+
+    .detail-panel::-webkit-scrollbar {
+      display: none;
+    }
+
+    @media (min-width: 881px) and (max-height: 820px) {
+      .detail-panel .detail-title {
+        font-size: max(48px, min(6.3vw, 11vh));
+      }
+
+      .detail-deck {
+        margin-top: 14px;
+      }
+
+      .meta-list {
+        margin-top: 16px;
+        padding-top: 14px;
+        gap: 12px 24px;
+      }
+
+      .page-navigation {
+        margin-top: 12px;
+        padding-top: 12px;
+      }
+
+      .detail-controls {
+        margin-top: 12px;
+        padding-top: 12px;
+      }
+    }
+
+    @media (min-width: 881px) and (max-height: 640px) {
+      .detail-panel .detail-title {
+        font-size: clamp(48px, 10vh, 72px);
+      }
+    }
+
+    @media (max-width: 880px) {
+      .detail-panel {
+        max-height: calc(100vh - 96px);
+        max-height: calc(100dvh - 96px);
+      }
+    }
+
   </style>
   <script type="importmap">
     {
