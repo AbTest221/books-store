@@ -1639,10 +1639,87 @@
       }
     }
 
+    /* Phones and small tablets: the panel becomes a bottom sheet in the
+       volume's own paper colour, shows the whole description and the details,
+       and every control is at least 44px. The scene lifts the book above it. */
     @media (max-width: 880px) {
       .detail-panel {
-        max-height: calc(100vh - 96px);
-        max-height: calc(100dvh - 96px);
+        right: 0;
+        bottom: 0;
+        left: 0;
+        max-height: calc(100vh - 120px);
+        max-height: calc(100dvh - 120px);
+        padding: 30px max(20px, env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) max(20px, env(safe-area-inset-left, 0px));
+        background: linear-gradient(
+          180deg,
+          color-mix(in srgb, var(--paper) 0%, transparent) 0,
+          color-mix(in srgb, var(--paper) 92%, transparent) 26px,
+          var(--paper) 100%
+        );
+        transition:
+          background-color 720ms var(--ease-out),
+          color 520ms var(--ease-out),
+          opacity 620ms var(--ease-out),
+          transform 620ms var(--ease-out);
+      }
+
+      .close-button {
+        top: 18px;
+        right: max(14px, env(safe-area-inset-right, 0px));
+        width: 44px;
+        height: 44px;
+      }
+
+      .eyebrow {
+        margin-right: 56px;
+      }
+
+      .detail-panel .detail-deck {
+        display: block;
+        overflow: visible;
+        margin-top: 12px;
+        -webkit-line-clamp: unset;
+        line-clamp: unset;
+      }
+
+      .meta-list {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px 16px;
+        margin-top: 16px;
+        padding-top: 14px;
+      }
+
+      .meta-list dt {
+        margin-bottom: 3px;
+      }
+
+      .page-navigation {
+        grid-template-columns: 44px minmax(0, 1fr) 44px;
+        margin-top: 14px;
+        padding-top: 12px;
+      }
+
+      .page-button {
+        width: 44px;
+        height: 44px;
+      }
+
+      .detail-controls {
+        margin-top: 12px;
+        padding-top: 4px;
+        border-top: 0;
+      }
+
+      .reset-button {
+        min-height: 44px;
+      }
+    }
+
+    /* Short phones: keep the book visible by leaving the four details out. */
+    @media (max-width: 880px) and (max-height: 700px) {
+      .meta-list {
+        display: none;
       }
     }
 
@@ -2134,6 +2211,10 @@
     let viewHeight = window.innerHeight;
     let detailViewOffsetX = 0;
     let currentViewOffsetX = 0;
+    let detailViewOffsetY = 0;
+    let currentViewOffsetY = 0;
+    let narrowInspectScale = 0.82;
+    let narrowReadingMix = 0;
     let detailSafeWidth = viewWidth * 0.6;
     let themeInitialized = false;
     let themeMoving = false;
@@ -2247,6 +2328,8 @@
     const SHELF_TRANSITION_DURATION = 0.92;
     let openingViewOffsetX = 0;
     let closingViewOffsetX = 0;
+    let openingViewOffsetY = 0;
+    let closingViewOffsetY = 0;
 
     const shared = {
       box: new THREE.BoxGeometry(1, 1, 1),
@@ -4074,7 +4157,7 @@
     }
 
     function configureResponsiveTargets() {
-      const narrow = viewWidth < 820;
+      const narrow = viewWidth <= 880;
       shelfCameraPosition.set(0, narrow ? 2.02 : 1.92, narrow ? 8.7 : 8.1);
       shelfCameraTarget.set(0, narrow ? 1.57 : 1.55, 0);
       inspectPosition.set(narrow ? 0 : -2.25, narrow ? 2.3 : 1.56, narrow ? 0.15 : 0);
@@ -4098,7 +4181,8 @@
     }
 
     function getInspectScale() {
-      if (!activeBook || viewWidth < 820) return 0.82;
+      if (!activeBook) return 0.82;
+      if (viewWidth <= 880) return narrowInspectScale;
       const distance = Math.abs(inspectCameraPosition.z - inspectPosition.z);
       const worldHeight = 2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
       const pixelsPerWorld = viewHeight / Math.max(worldHeight, 0.001);
@@ -4108,7 +4192,7 @@
     }
 
     function applyDetailViewOffset() {
-      if (Math.abs(currentViewOffsetX) < 0.5) {
+      if (Math.abs(currentViewOffsetX) < 0.5 && Math.abs(currentViewOffsetY) < 0.5) {
         camera.clearViewOffset();
         return;
       }
@@ -4116,10 +4200,30 @@
         viewWidth,
         viewHeight,
         currentViewOffsetX,
-        0,
+        currentViewOffsetY,
         viewWidth,
         viewHeight
       );
+    }
+
+    // books-store: on narrow screens the detail panel is a bottom sheet, so
+    // lift the inspected book into the space above it (a vertical lens shift,
+    // like the horizontal one used on desktop) and shrink it only if needed.
+    function configureNarrowDetail() {
+      detailViewOffsetY = 0;
+      narrowInspectScale = 0.82;
+      narrowReadingMix = 0;
+      if (viewWidth > 880 || !activeBook) return;
+      const panelTop = detailPanel.getBoundingClientRect().top;
+      const header = document.querySelector(".editorial-header");
+      const topEdge = (header ? header.getBoundingClientRect().bottom : 64) + 12;
+      const space = panelTop - 12 - topEdge;
+      if (space < 96) return;
+      const distance = inspectCameraPosition.distanceTo(inspectPosition);
+      const worldHeight = 2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+      const bookHeightPx = activeBook.base.height * (viewHeight / worldHeight);
+      narrowInspectScale = clamp((space * 0.9) / Math.max(bookHeightPx, 1), 0.42, 0.82);
+      detailViewOffsetY = Math.max(0, viewHeight * 0.5 - (topEdge + space * 0.5));
     }
 
     function createWoodTexture(repeatX, repeatY, rotation = 0) {
@@ -5281,6 +5385,7 @@
       detailPanel.setAttribute("aria-hidden", "false");
       browseUi.inert = true;
       experience.classList.add("mode-detail", "is-opening");
+      configureNarrowDetail();
       pointerLabel.setAttribute("aria-hidden", "true");
       setHovered(-1);
 
@@ -5296,6 +5401,7 @@
       openingMotionPosition.copy(activeBook.motion.position);
       openingMotionQuaternion.copy(activeBook.motion.quaternion);
       openingViewOffsetX = currentViewOffsetX;
+      openingViewOffsetY = currentViewOffsetY;
       scene.add(activeBook.root);
       activeBook.root.position.copy(openingBookPosition);
       activeBook.root.quaternion.copy(openingBookQuaternion);
@@ -5355,6 +5461,7 @@
         eased
       );
       currentViewOffsetX = lerp(openingViewOffsetX, detailViewOffsetX, eased);
+      currentViewOffsetY = lerp(openingViewOffsetY, detailViewOffsetY, eased);
       applyDetailViewOffset();
       camera.lookAt(transitionCameraTarget);
     }
@@ -5394,6 +5501,7 @@
       closingCameraTarget.copy(controls.target);
       closingShelfPosition.copy(shelfStage.position);
       closingViewOffsetX = currentViewOffsetX;
+      closingViewOffsetY = currentViewOffsetY;
       transitionCameraTarget.copy(closingCameraTarget);
       experience.classList.remove("is-opening");
       alignShelfToSelection();
@@ -5463,6 +5571,7 @@
         eased
       );
       currentViewOffsetX = lerp(closingViewOffsetX, 0, eased);
+      currentViewOffsetY = lerp(closingViewOffsetY, 0, eased);
       applyDetailViewOffset();
       camera.lookAt(transitionCameraTarget);
     }
@@ -5617,6 +5726,7 @@
         camera.position.z = damp(camera.position.z, shelfCameraPosition.z, 8, delta);
         transitionCameraTarget.copy(shelfCameraTarget);
         currentViewOffsetX = 0;
+        currentViewOffsetY = 0;
         applyDetailViewOffset();
         camera.lookAt(shelfCameraTarget);
       }
@@ -5635,6 +5745,18 @@
       if (!rafId && !suspended) {
         rafId = requestAnimationFrame(frame);
       }
+    }
+
+    function updateNarrowReading(delta) {
+      narrowReadingMix = damp(narrowReadingMix, getDetailOpenAmount(), 7, delta);
+      const distance = inspectCameraPosition.distanceTo(inspectPosition);
+      const worldHeight = 2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+      const pixelsPerWorld = viewHeight / worldHeight;
+      const fitScale = (viewWidth * 0.84) / Math.max(2 * activeBook.base.width * pixelsPerWorld, 1);
+      const scale = lerp(narrowInspectScale, Math.min(narrowInspectScale, fitScale), narrowReadingMix);
+      activeBook.root.scale.setScalar(scale);
+      currentViewOffsetX = -activeBook.base.width * 0.5 * pixelsPerWorld * scale * narrowReadingMix;
+      applyDetailViewOffset();
     }
 
     function getDetailOpenAmount() {
@@ -5670,6 +5792,7 @@
           );
         }
         controls.update();
+        if (viewWidth <= 880 && activeBook) updateNarrowReading(delta);
         updatePaginatedBook(activeBook, delta, getDetailOpenAmount());
       }
 
@@ -5697,13 +5820,16 @@
         camera.position.copy(shelfCameraPosition);
         transitionCameraTarget.copy(shelfCameraTarget);
         currentViewOffsetX = 0;
+        currentViewOffsetY = 0;
         applyDetailViewOffset();
         camera.lookAt(shelfCameraTarget);
       } else if (mode === "detail" && activeBook) {
+        configureNarrowDetail();
         activeBook.root.position.copy(inspectPosition);
         activeBook.root.scale.setScalar(getInspectScale());
         transitionCameraTarget.copy(inspectCameraTarget);
         currentViewOffsetX = detailViewOffsetX;
+        currentViewOffsetY = detailViewOffsetY;
         applyDetailViewOffset();
         resetInspectionView();
       }
