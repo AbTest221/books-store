@@ -1,0 +1,15 @@
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+/* The landing page renders inside an absolutely positioned iframe that fills
+   its parent. Without an explicit size here the frame collapses to 0px. */
+.shader-frame {
+  position: relative;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+}
