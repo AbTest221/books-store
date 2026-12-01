@@ -5801,7 +5801,11 @@
         const nextScale = damp(rig.root.scale.x, targetScale, speed, delta);
         rig.root.scale.setScalar(nextScale);
 
-        const fadeProgress = clamp((distance - 2.55) / 0.7, 0, 1);
+        // books-store: volumes keep their full colour wherever they rest (at
+        // most 3 places from the centre). The shelf loops, so a volume only
+        // fades in the short band just before the wrap point, while moving.
+        const wrapDistance = BOOKS.length * 0.5;
+        const fadeProgress = clamp((distance - (wrapDistance - 0.4)) / 0.38, 0, 1);
         const targetOpacity = 1 - smoothstep(fadeProgress);
         rig.opacity = reducedMotion
           ? targetOpacity
